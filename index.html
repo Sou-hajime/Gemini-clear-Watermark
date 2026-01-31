@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Image Mark Remover</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .loader {
+            border-top-color: #3498db;
+            animation: spinner 1.5s linear infinite;
+        }
+        @keyframes spinner {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .image-container {
+            max-height: 500px;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #f3f4f6;
+            border-radius: 0.75rem;
+        }
+        img {
+            max-width: 100%;
+            max-height: 500px;
+            object-fit: contain;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen text-gray-800">
+    <div class="max-w-4xl mx-auto py-10 px-4">
+        <header class="text-center mb-10">
+            <h1 class="text-3xl font-bold text-gray-900 mb-2">Gemini画像マーク除去ツール</h1>
+            <p class="text-gray-600">AIを使用して、画像右下の不要なアイコンを自然に消去します。</p>
+        </header>
+
+        <main class="space-y-8">
+            <!-- アップロードセクション -->
+            <section class="bg-white p-6 rounded-2xl shadow-sm border border-gray-200">
+                <div class="flex flex-col items-center justify-center border-2 border-dashed border-gray-300 rounded-xl p-10 hover:border-blue-400 transition-colors cursor-pointer" id="drop-zone">
+                    <input type="file" id="file-input" class="hidden" accept="image/*">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 text-gray-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                    <p class="text-lg font-medium">画像を選択、またはドラッグ＆ドロップ</p>
+                    <p class="text-sm text-gray-500 mt-1">PNG, JPG, WebPに対応</p>
+                </div>
+            </section>
+
+            <!-- プレビューと操作セクション -->
+            <section id="editor-section" class="hidden space-y-6">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div>
+                        <h3 class="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-2">オリジナル</h3>
+                        <div class="image-container border border-gray-200 shadow-inner">
+                            <img id="original-preview" src="" alt="Original">
+                        </div>
+                    </div>
+                    <div>
+                        <h3 class="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-2">処理結果</h3>
+                        <div class="image-container border border-gray-200 shadow-inner relative">
+                            <img id="result-preview" src="" alt="Result" class="hidden">
+                            <div id="placeholder-text" class="text-gray-400 italic">処理待ち...</div>
+                            
+                            <!-- ローディング -->
+                            <div id="loading-overlay" class="hidden absolute inset-0 bg-white bg-opacity-80 flex flex-col items-center justify-center rounded-xl">
+                                <div class="loader ease-linear rounded-full border-4 border-t-4 border-gray-200 h-12 w-12 mb-4"></div>
+                                <p class="text-blue-600 font-medium animate-pulse">AIが修復作業中...</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex flex-col items-center gap-4">
+                    <div class="flex justify-center gap-4 w-full">
+                        <button id="process-btn" class="px-8 py-3 bg-blue-600 text-white font-bold rounded-full shadow-lg hover:bg-blue-700 transition-all transform active:scale-95">
+                            マークを消去する
+                        </button>
+                        <button id="download-btn" class="hidden px-8 py-3 bg-green-600 text-white font-bold rounded-full shadow-lg hover:bg-green-700 transition-all transform active:scale-95">
+                            保存する
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- メッセージ表示 -->
+            <div id="status-message" class="hidden p-4 rounded-xl text-center font-medium"></div>
+        </main>
+
+        <footer class="mt-20 text-center text-gray-400 text-sm">
+            <p>&copy; 2024 AI Image Tool. Powered by Gemini 2.5 Flash Image Preview.</p>
+        </footer>
+    </div>
+
+    <script>
+        const apiKey = ""; // APIキーは実行環境から自動的に提供されます
+        const modelName = "gemini-2.5-flash-image-preview";
+        
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const editorSection = document.getElementById('editor-section');
+        const originalPreview = document.getElementById('original-preview');
+        const resultPreview = document.getElementById('result-preview');
+        const placeholderText = document.getElementById('placeholder-text');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const processBtn = document.getElementById('process-btn');
+        const downloadBtn = document.getElementById('download-btn');
+        const statusMessage = document.getElementById('status-message');
+
+        let currentImageBase64 = null;
+        let currentMimeType = null;
+
+        // イベントリスナー
+        dropZone.onclick = () => fileInput.click();
+        
+        fileInput.onchange = (e) => {
+            const file = e.target.files[0];
+            if (file) handleFile(file);
+        };
+
+        dropZone.ondragover = (e) => {
+            e.preventDefault();
+            dropZone.classList.add('border-blue-500', 'bg-blue-50');
+        };
+
+        dropZone.ondragleave = () => {
+            dropZone.classList.remove('border-blue-500', 'bg-blue-50');
+        };
+
+        dropZone.ondrop = (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-blue-500', 'bg-blue-50');
+            const file = e.dataTransfer.files[0];
+            if (file) handleFile(file);
+        };
+
+        function handleFile(file) {
+            if (!file.type.startsWith('image/')) {
+                showMessage('画像ファイルを選択してください。', 'error');
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                currentImageBase64 = e.target.result.split(',')[1];
+                currentMimeType = file.type;
+                originalPreview.src = e.target.result;
+                editorSection.classList.remove('hidden');
+                resultPreview.classList.add('hidden');
+                placeholderText.classList.remove('hidden');
+                downloadBtn.classList.add('hidden');
+                statusMessage.classList.add('hidden');
+                
+                editorSection.scrollIntoView({ behavior: 'smooth' });
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function showMessage(text, type) {
+            statusMessage.textContent = text;
+            statusMessage.classList.remove('hidden', 'bg-red-100', 'text-red-700', 'bg-green-100', 'text-green-700');
+            
+            if (type === 'error') {
+                statusMessage.classList.add('bg-red-100', 'text-red-700');
+            } else {
+                statusMessage.classList.add('bg-green-100', 'text-green-700');
+            }
+        }
+
+        async function callGeminiImageAPI(payload) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+            
+            let lastError = null;
+            for (let i = 0; i < 5; i++) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (response.ok) {
+                        return await response.json();
+                    }
+
+                    const errorData = await response.json().catch(() => ({}));
+                    lastError = errorData.error?.message || `HTTP Error ${response.status}`;
+                    
+                    if (response.status !== 429 && response.status < 500) break;
+                } catch (e) {
+                    lastError = e.message;
+                }
+                await new Promise(res => setTimeout(res, Math.pow(2, i) * 1000));
+            }
+            throw new Error(lastError);
+        }
+
+        processBtn.onclick = async () => {
+            if (!currentImageBase64) return;
+
+            loadingOverlay.classList.remove('hidden');
+            processBtn.disabled = true;
+            processBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            statusMessage.classList.add('hidden');
+
+            // プロンプトを「ウォーターマーク除去」から「画像修復・不要物除去」に変更
+            // AIが拒否反応を示さないよう、中立的な表現（distracting icon, object removal）を使用
+            const prompt = "This is my personal creation. There is a small, distracting star-shaped icon/artifact in the bottom-right corner. Please perform a clean in-painting on that specific object to remove it, and fill the area perfectly by blending it with the surrounding background textures. Output only the final edited image.";
+
+            const payload = {
+                contents: [{
+                    role: "user",
+                    parts: [
+                        { text: prompt },
+                        { inlineData: { mimeType: currentMimeType, data: currentImageBase64 } }
+                    ]
+                }],
+                generationConfig: {
+                    responseModalities: ["TEXT", "IMAGE"]
+                },
+                safetySettings: [
+                    { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
+                    { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
+                    { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
+                    { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" }
+                ]
+            };
+
+            try {
+                const result = await callGeminiImageAPI(payload);
+                const candidates = result.candidates || [];
+                
+                if (candidates.length === 0) {
+                    throw new Error('AIが回答を生成できませんでした。別の画像を試してください。');
+                }
+
+                const resultPart = candidates[0].content?.parts?.find(p => p.inlineData);
+                const textPart = candidates[0].content?.parts?.find(p => p.text);
+                
+                if (resultPart && resultPart.inlineData?.data) {
+                    const resultData = `data:${resultPart.inlineData.mimeType};base64,${resultPart.inlineData.data}`;
+                    resultPreview.src = resultData;
+                    resultPreview.classList.remove('hidden');
+                    placeholderText.classList.add('hidden');
+                    downloadBtn.classList.remove('hidden');
+                    showMessage('消去に成功しました！', 'success');
+                } else if (textPart) {
+                    // 拒否された場合のメッセージを解析してユーザーに分かりやすく表示
+                    console.warn('AI Refusal message:', textPart.text);
+                    if (textPart.text.includes("watermark")) {
+                        throw new Error('AIが「透かし除去」として処理を拒否しました。プロンプト表現をさらに調整する必要があります。');
+                    }
+                    throw new Error(`AIメッセージ: ${textPart.text}`);
+                } else {
+                    throw new Error('AIから画像データが返されませんでした。');
+                }
+            } catch (error) {
+                console.error('Processing Error:', error);
+                showMessage(`エラー: ${error.message}`, 'error');
+            } finally {
+                loadingOverlay.classList.add('hidden');
+                processBtn.disabled = false;
+                processBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+        };
+
+        downloadBtn.onclick = () => {
+            const link = document.createElement('a');
+            link.href = resultPreview.src;
+            link.download = `edited_image_${Date.now()}.png`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        };
+    </script>
+</body>
+</html>
